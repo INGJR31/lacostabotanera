@@ -3709,11 +3709,16 @@ async function usbConnect(){
   if(!navigator.usb){toast('Este navegador no tiene USB directo. Usa Chrome o Edge en computadora, o Chrome en Android con cable OTG.');return false}
   try{const d=await navigator.usb.requestDevice({filters:[]});await usbOpen(d);pr.usbName=d.productName||'Impresora USB';savePr();toast('Impresora conectada: '+pr.usbName);logEv('personal','Conectó impresora',pr.usbName);render();return true}
   catch(e){const m=String(e&&e.message||e);toast(/claim|access|denied|busy/i.test(m)?'Windows ya controla esta impresora con su driver: elige "Impresora del sistema".':/No device selected|cancel/i.test(m)?'No se eligió impresora.':inFrame?'Esta página en línea no permite USB. Usa el archivo HTML en Chrome.':'No se pudo conectar: '+m);return false}}
-async function usbSend(bytes){
+async function _usbSend(bytes){
   if(!usbDev&&navigator.usb){const ds=await navigator.usb.getDevices();if(ds[0])try{await usbOpen(ds[0])}catch(e){}}
   if(!usbDev)throw new Error('Sin impresora USB conectada');
-  for(let i=0;i<bytes.length;i+=4096)await usbDev.transferOut(usbEp,bytes.slice(i,i+4096));
+  try{for(let i=0;i<bytes.length;i+=4096)await prT(usbDev.transferOut(usbEp,bytes.slice(i,i+4096)),15000)}catch(e){usbDev=null;throw new Error('La impresora USB no respondió (se reconecta sola en el siguiente intento)')}
 }
+/* una sola impresión a la vez, con límite de tiempo */
+let prChain=Promise.resolve();
+const prT=(p,ms)=>Promise.race([p,new Promise((_,rj)=>setTimeout(()=>rj(new Error('timeout')),ms))]);
+const prQueue=fn=>{const r=prChain.then(fn,fn);prChain=r.catch(()=>{});return r};
+const usbSend=b=>prQueue(()=>_usbSend(b)),btSend=b=>prQueue(()=>_btSend(b)),serSend=b=>prQueue(()=>_serSend(b));
 /* --- HTML (vista previa e impresión por navegador) --- */
 function receiptHTML(s,scale){
   const P=PAPER[pr.paper],fs=P.mm/(P.cols*.6),ops=s.ops||receiptOps(s);
@@ -3763,20 +3768,24 @@ async function btConnect(){
   if(!navigator.bluetooth){toast(inFrame?'La página en línea no permite Bluetooth. Abre el archivo HTML en Chrome.':isIOS?'Safari no deja usar Bluetooth. Elige "Impresora de caja", o abre el sistema en la app Bluefy para conectar la impresora directo.':'Este navegador no tiene Bluetooth web. Usa Chrome en Android o en computadora.');return}
   try{const d=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:BT_SVCS});toast('Conectando con '+(d.name||'la impresora')+'…');await btOpen(d);pr.btName=d.name||'Impresora Bluetooth';savePr();toast('Impresora conectada: '+pr.btName);logEv('personal','Conectó impresora Bluetooth',pr.btName);render()}
   catch(e){const m=String(e&&e.message||e);toast(/cancel|chosen/i.test(m)?'No se eligió impresora.':/servicio/.test(m)?m+'. Si tu impresora es Bluetooth "clásico", en computadora usa la opción Bluetooth por puerto COM.':'No se pudo conectar: '+m)}}
-async function btSend(bytes){
+async function _btSend(bytes){
   if(!btChar&&btDev)try{await btOpen(btDev)}catch(e){}
   if(!btChar&&navigator.bluetooth&&navigator.bluetooth.getDevices){try{for(const d of await navigator.bluetooth.getDevices())if(d.name===pr.btName){await btOpen(d);break}}catch(e){}}
   if(!btChar)throw new Error('Impresora Bluetooth sin conectar');
   const wr=btChar.properties.writeWithoutResponse&&typeof btChar.writeValueWithoutResponse==='function',n=isIOS?100:wr?180:100;
-  for(let i=0;i<bytes.length;i+=n){const ch=bytes.slice(i,i+n);if(wr){await btChar.writeValueWithoutResponse(ch);await sleep(isIOS?25:12)}else{await btChar.writeValue(ch);if(isIOS)await sleep(10)}}}
+  try{for(let i=0;i<bytes.length;i+=n){const ch=bytes.slice(i,i+n);if(wr){await prT(btChar.writeValueWithoutResponse(ch),6000);await sleep(isIOS?40:30)}else{await prT(btChar.writeValue(ch),6000);await sleep(10)}}await sleep(300)}
+  catch(e){btChar=null;try{btDev&&btDev.gatt&&btDev.gatt.disconnect()}catch(x){}throw new Error('La impresora Bluetooth no respondió. Toca Reconectar.')}}
 async function serConnect(){
   if(!navigator.serial){toast(inFrame?'La página en línea no permite puertos COM. Abre el archivo HTML en Chrome o Edge.':'Este navegador no tiene puerto serie: usa Chrome o Edge en computadora.');return}
   try{const p=await navigator.serial.requestPort();await p.open({baudRate:+pr.baud||9600});serPort=p;pr.serName='Puerto COM ('+(+pr.baud||9600)+')';savePr();toast('Impresora conectada por puerto COM');logEv('personal','Conectó impresora por puerto COM','');render()}
   catch(e){const m=String(e&&e.message||e);toast(/No port selected|cancel/i.test(m)?'No se eligió puerto.':/already open/i.test(m)?'El puerto ya está abierto.':'No se pudo abrir el puerto: '+m)}}
-async function serSend(bytes){
+async function _serSend(bytes){
   if(!(serPort&&serPort.writable)&&navigator.serial){try{const ps=await navigator.serial.getPorts();if(ps[0]){if(!ps[0].writable)await ps[0].open({baudRate:+pr.baud||9600});serPort=ps[0]}}catch(e){}}
   if(!(serPort&&serPort.writable))throw new Error('Puerto COM sin conectar');
-  const w=serPort.writable.getWriter();try{for(let i=0;i<bytes.length;i+=1024){await w.write(bytes.slice(i,i+1024));await sleep(20)}}finally{w.releaseLock()}}
+  const w=serPort.writable.getWriter();
+  try{for(let i=0;i<bytes.length;i+=256){await prT(w.write(bytes.slice(i,i+256)),8000);await sleep(70)}await sleep(300)}
+  catch(e){const old=serPort;serPort=null;try{w.abort().catch(()=>{})}catch(x){}try{w.releaseLock()}catch(x){}try{await prT(old.close(),3000)}catch(x){}throw new Error('La impresora no respondió (se reconecta sola en el siguiente intento)')}
+  try{w.releaseLock()}catch(x){}}
 const METHS={
   station:{t:'Impresora de caja',d:'Por internet: imprime en la impresora conectada en caja. Ideal para iPhone',ic:'send',btn:'',ok:()=>stationOnline(),name:()=>{const p=onlinePrinters()[0];return p?p.name:'ninguna encendida'},
     steps:['En el celular o computadora que tiene la impresora conectada, entra a Impresora y activa "Este dispositivo es la impresora de caja".','En este celular elige "Impresora de caja". Todo lo que imprimas (cuentas, tickets, cortes) sale allá.','Las comandas de cocina y barra salen solas en la impresora de caja al enviar cada ronda, desde cualquier celular (también iPhone).']},
@@ -3842,7 +3851,7 @@ function comandasModal(tid){
   const os=S.orders.filter(o=>o.tabId===tid).sort((a,b)=>a.at-b.at);
   modal('<h2>Comandas de esta cuenta</h2><p class="hint" style="margin:0 0 8px">Salen en la impresora de caja'+(stationOnline()?' ('+esc((onlinePrinters()[0]||{name:'este dispositivo'}).name)+').':'. <b>Ahorita no hay ninguna encendida.</b>')+'</p>'+(os.some(o=>!o.cancel)?'<button class="btn navy big" style="width:100%;margin-bottom:10px" data-act="reCmdAll" data-id="'+esc(tid)+'">'+svg('print')+' Imprimir todas las comandas</button>':'')+'<div class="cmdl">'+(os.length?os.map(o=>'<div class="c"><div><b>'+(o.cancel?'Cancelación · ':'')+AREAS[o.area]+(o.round?' · ronda '+o.round:'')+'</b><small style="display:block;color:var(--muted)">'+hora(o.at)+' · '+esc((o.items||[]).map(i=>i.qty+'× '+i.name).join(', '))+'</small></div>'+(o.printed?'<span class="st l">Impresa</span>':'<span class="st p">En espera</span>')+'<button class="btn" data-act="reCmd" data-id="'+esc(o.id)+'">'+svg('print')+'</button></div>').join(''):'<p class="hint">Aún no hay comandas.</p>')+'</div><div class="row"><button class="btn gold" data-act="close">Listo</button></div>');
 }
-let ST_busy=false,ST_err='',ST_errAt=0,ST_last=0,ST_n=0,hbAt=0,wake=null;const ST_done=new Set();
+let ST_busyAt=0,ST_busy=false,ST_err='',ST_errAt=0,ST_last=0,ST_n=0,hbAt=0,wake=null;const ST_done=new Set();
 function heartbeat(force){if(S.mode==='local'||!S.ready)return;if(!pr.station&&!force)return;if(!force&&Date.now()-hbAt<60000)return;hbAt=Date.now();
   write('printers/'+pr.devId,{name:devName(),on:!!pr.station,ok:prOk(),areas:pr.stAreas||{},at:Date.now(),err:ST_err||''},true)}
 async function wakeOn(){try{if(pr.station&&navigator.wakeLock&&document.visibilityState==='visible'&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>wake=null)}if(!pr.station&&wake){wake.release();wake=null}}catch(e){}}
@@ -3854,10 +3863,11 @@ function stationJobs(){if(!pr.station||!S.ready)return[];const A={cocina:true,ba
   if(A.tickets)for(const q of S.printq)if(!ST_done.has(q.id))j.push({k:'q',o:q,at:q.at});
   return j.sort((a,b)=>a.at-b.at)}
 async function stationTick(){
+  if(ST_busy&&Date.now()-ST_busyAt>120000)ST_busy=false;
   if(ST_busy||!pr.station||!S.ready)return;const jobs=stationJobs();if(!jobs.length)return;
   const send={usb:usbSend,bt:btSend,serial:serSend}[pr.method];if(!send&&pr.method!=='browser'){ST_err='Elige cómo está conectada la impresora';return}
   if(ST_err&&Date.now()-ST_errAt<15000)return;
-  ST_busy=true;
+  ST_busy=true;ST_busyAt=Date.now();
   try{for(const j of jobs){const o=j.o,ops=j.k==='o'?comandaOps(o):null,s=j.k==='o'?{ops}:o.s;
       if(send)await send(await escpos(s));else{browserPrint(s);await sleep(1500)}
       if(j.k==='o'){ST_done.add(o.id+':'+(o.rq||0));const c=clone(o);delete c.id;c.printed=true;c.printedAt=Date.now();c.printedBy=pr.devId;write('orders/'+o.id,c,true)}
