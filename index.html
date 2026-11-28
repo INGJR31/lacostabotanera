@@ -3314,6 +3314,7 @@ const METHODS={efectivo:'Efectivo',tarjeta:'Tarjeta',transferencia:'Transferenci
 const ROLES={admin:'Administrador',cajero:'Cajero',mesero:'Mesero',cocina:'Cocina',barra:'Barra'},ROLE_SUP='Soporte técnico';
 const AREAS={cocina:'Cocina',barra:'Barra'};
 const kdsOn=()=>S.info.kmode==='monitor';
+const cmdOn=()=>S.info.cmd!=='no';
 const hasCajero=()=>S.users.some(u=>u.active&&u.role==='cajero');
 const canCharge=()=>isAdmin()||role()==='cajero'||S.info.cobro==='todos'||!hasCajero();
 const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -3745,6 +3746,7 @@ async function pdfTicket(s){
 async function printTicket(s){
   if(s.ops)logEv('ventas',s.logAct||'Imprimió reporte',s.logDet||'');else logEv('ventas',s.method?'Imprimió ticket':'Imprimió pre-cuenta',(s.folio?s.folio+' · ':'')+s.tableName);
   if(pr.method==='station'){if(S.mode!=='local')return queuePrint(s);pr.method='pdf'}
+  if(S.mode!=='local'&&!pr.station&&!directReady()&&(stationOnline()||isIOS||!['usb','serial','browser'].includes(pr.method)))return queuePrint(s);
   const send={usb:usbSend,bt:btSend,serial:serSend}[pr.method];
   if(send){try{toast('Imprimiendo…');await send(await escpos(s));toast('Impreso ✓');return}catch(e){if(stationOnline()&&!pr.station)return queuePrint(s);toast((e&&e.message||'Error al imprimir')+'. Conéctala en Impresora; mientras, se descarga en PDF.');return pdfTicket(s)}}
   if(pr.method==='browser'){if(inFrame&&dl){toast('La página en línea no puede imprimir directo; se descarga en PDF.');return pdfTicket(s)}return browserPrint(s)}
@@ -3795,10 +3797,11 @@ function rPrinter(){
   $('#prMeth').innerHTML=Object.entries(METHS).map(([k,m])=>'<button type="button" class="mcard" data-m="'+k+'" aria-pressed="'+(pr.method===k)+'"><span class="ico">'+svg(m.ic)+'</span><b>'+m.t+'</b><small>'+m.d+'</small></button>').join('');
   $('#prSteps').innerHTML='<h4>Pasos para conectar · '+esc(M.t)+'</h4><ol>'+M.steps.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol>'+(inFrame&&pr.method!=='pdf'?'<p class="note" style="border-radius:10px">Estás en la versión en línea: el navegador no deja conectar Bluetooth, USB ni imprimir directo desde aquí. Usa el archivo HTML abierto en Chrome. Mientras, aquí se descarga PDF.</p>':'');
   const seg=(k,opts)=>'<div class="seg" style="grid-template-columns:repeat('+opts.length+',minmax(0,1fr))" data-pk="'+k+'">'+opts.map(([v,l,sm])=>'<button type="button" data-v="'+v+'" aria-pressed="'+(String(pr[k])===String(v))+'">'+l+(sm?'<small>'+sm+'</small>':'')+'</button>').join('')+'</div>';
+  pr.auto=S.info.autoTk!==false;
   $('#prCfg').innerHTML='<h4>Ancho del rollo</h4>'+seg('paper',[[58,'58 mm','rollo de 57 mm · 384 puntos'],[80,'80 mm','576 puntos']])+
     '<h4>Encabezado del ticket</h4>'+seg('logo',[['bn','Logo para térmica','líneas limpias, sin manchas'],['none','Solo texto','más rápido, ahorra papel']])+
     '<h4>QR en el ticket</h4>'+seg('qr',[[true,'Con QR','el cliente guarda su ticket'],[false,'Sin QR','ticket más corto']])+
-    '<h4>¿Cuándo imprimir?</h4>'+seg('auto',[[true,'Al cobrar','automático'],[false,'Solo al pedirlo','con el botón Imprimir']])+
+    '<h4>Ticket del cliente al cobrar (todo el negocio)</h4>'+seg('auto',[[true,'Imprimir siempre','sale solo al cobrar'],[false,'Solo al pedirlo','con el botón Imprimir']])+
     (pr.method==='serial'?'<h4>Velocidad del puerto</h4>'+seg('baud',[[9600,'9600'],[19200,'19200'],[115200,'115200']]):'');
   rStation();
   $('#prPrev').innerHTML=receiptHTML(sample);$('#prDim').textContent=P.label+' · ancho impreso '+P.mm+' mm';
@@ -3809,7 +3812,7 @@ function rPrinter(){
 const devName=()=>pr.devName||(isIOS?'iPhone/iPad':/Android/.test(navigator.userAgent)?'Android':/Windows/.test(navigator.userAgent)?'Computadora Windows':'Dispositivo');
 if(!pr.devId){pr.devId=Math.random().toString(36).slice(2,10);savePr()}
 if(isIOS&&!localStorage.getItem('lcb-printer'))pr.method='station';
-const onlinePrinters=()=>S.printers.filter(p=>p.on&&Date.now()-(+p.at||0)<5*60000);
+const onlinePrinters=()=>S.printers.filter(p=>p.on&&Math.abs(Date.now()-(+p.at||0))<20*60000);
 const stationOnline=()=>!!pr.station||onlinePrinters().some(p=>p.id!==pr.devId);
 const preOf=t=>({at:Date.now(),tableName:t.name,client:t.client||'',waiterName:uname(t.waiter),items:t.items,subtotal:tabTotal(t)});
 function comandaOps(o){
@@ -3825,6 +3828,7 @@ function comandaOps(o){
     if(i.note)String(i.note).split(/\s*·\s*/).filter(Boolean).forEach(n=>wrap((bar?'    - ':'  > ')+n,C).forEach(l=>T(l,'l',1)));T('')}
   line(bar?'-':'=');T(fecha(o.at),'c');if(bar)line('*');else T(ctr('FIN COCINA',C),'c',1,0,0,1);return o2;
 }
+const directReady=()=>(pr.method==='bt'&&!!btChar)||(pr.method==='usb'&&!!usbDev)||(pr.method==='serial'&&!!(serPort&&serPort.writable));
 async function printOps(ops,name){
   if(pr.method==='station'&&S.mode!=='local'&&!pr.station){queuePrint({ops,pdfName:name});return}
   const send={usb:usbSend,bt:btSend,serial:serSend}[pr.method];
@@ -3838,7 +3842,7 @@ function comandasModal(tid){
   const os=S.orders.filter(o=>o.tabId===tid).sort((a,b)=>a.at-b.at);
   modal('<h2>Comandas de esta cuenta</h2><p class="hint" style="margin:0 0 8px">Salen en la impresora de caja'+(stationOnline()?' ('+esc((onlinePrinters()[0]||{name:'este dispositivo'}).name)+').':'. <b>Ahorita no hay ninguna encendida.</b>')+'</p>'+(os.some(o=>!o.cancel)?'<button class="btn navy big" style="width:100%;margin-bottom:10px" data-act="reCmdAll" data-id="'+esc(tid)+'">'+svg('print')+' Imprimir todas las comandas</button>':'')+'<div class="cmdl">'+(os.length?os.map(o=>'<div class="c"><div><b>'+(o.cancel?'Cancelación · ':'')+AREAS[o.area]+(o.round?' · ronda '+o.round:'')+'</b><small style="display:block;color:var(--muted)">'+hora(o.at)+' · '+esc((o.items||[]).map(i=>i.qty+'× '+i.name).join(', '))+'</small></div>'+(o.printed?'<span class="st l">Impresa</span>':'<span class="st p">En espera</span>')+'<button class="btn" data-act="reCmd" data-id="'+esc(o.id)+'">'+svg('print')+'</button></div>').join(''):'<p class="hint">Aún no hay comandas.</p>')+'</div><div class="row"><button class="btn gold" data-act="close">Listo</button></div>');
 }
-let ST_busy=false,ST_err='',ST_errAt=0,hbAt=0,wake=null;const ST_done=new Set();
+let ST_busy=false,ST_err='',ST_errAt=0,ST_last=0,ST_n=0,hbAt=0,wake=null;const ST_done=new Set();
 function heartbeat(force){if(S.mode==='local'||!S.ready)return;if(!pr.station&&!force)return;if(!force&&Date.now()-hbAt<60000)return;hbAt=Date.now();
   write('printers/'+pr.devId,{name:devName(),on:!!pr.station,ok:prOk(),areas:pr.stAreas||{},at:Date.now(),err:ST_err||''},true)}
 async function wakeOn(){try{if(pr.station&&navigator.wakeLock&&document.visibilityState==='visible'&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>wake=null)}if(!pr.station&&wake){wake.release();wake=null}}catch(e){}}
@@ -3846,7 +3850,7 @@ document.addEventListener('visibilitychange',()=>{wakeOn();if(document.visibilit
 setInterval(()=>{heartbeat();stationTick()},5000);
 setInterval(()=>{if(pr.station&&S.mode==='db'&&db&&db.refresh&&navigator.onLine!==false){try{db.refresh('orders');db.refresh('printq')}catch(e){}}},6000);
 function stationJobs(){if(!pr.station||!S.ready)return[];const A={cocina:true,barra:true,tickets:true,...(pr.stAreas||{})},since=(+pr.stationSince||0)-30*60000,j=[];
-  if(!kdsOn())for(const o of S.orders)if(!o.printed&&A[o.area]&&(+(o.rq||o.at)||0)>=since&&!ST_done.has(o.id+':'+(o.rq||0)))j.push({k:'o',o,at:o.rq||o.at});
+  if(cmdOn())for(const o of S.orders)if(!o.printed&&A[o.area]&&(+(o.rq||o.at)||0)>=since&&!ST_done.has(o.id+':'+(o.rq||0)))j.push({k:'o',o,at:o.rq||o.at});
   if(A.tickets)for(const q of S.printq)if(!ST_done.has(q.id))j.push({k:'q',o:q,at:q.at});
   return j.sort((a,b)=>a.at-b.at)}
 async function stationTick(){
@@ -3858,7 +3862,7 @@ async function stationTick(){
       if(send)await send(await escpos(s));else{browserPrint(s);await sleep(1500)}
       if(j.k==='o'){ST_done.add(o.id+':'+(o.rq||0));const c=clone(o);delete c.id;c.printed=true;c.printedAt=Date.now();c.printedBy=pr.devId;write('orders/'+o.id,c,true)}
       else{ST_done.add(o.id);write('printq/'+o.id,null,true)}
-      await sleep(400)}
+      ST_last=Date.now();ST_n++;await sleep(400)}
     if(ST_err){ST_err='';heartbeat(true)}}
   catch(e){const m=(e&&e.message)||'Error al imprimir';if(m!==ST_err)beep(3);ST_err=m;ST_errAt=Date.now();heartbeat(true)}
   finally{ST_busy=false;if(['impresora','cuenta','caja','mesas'].includes(S.view)&&S.me)render()}}
@@ -3867,12 +3871,13 @@ function stationBar(){if(!pr.station||!S.me)return'';const n=stationJobs().lengt
   return n?'<span>Imprimiendo '+n+'…</span>':''}
 function rStation(){
   const A={cocina:true,barra:true,tickets:true,...(pr.stAreas||{})},on=onlinePrinters(),adm=isAdmin(),seg=(act,opts,cur)=>'<div class="seg" style="grid-template-columns:repeat('+opts.length+',minmax(0,1fr))">'+opts.map(([v,l,sm])=>'<button type="button" data-act="'+act+'" data-id="'+v+'" aria-pressed="'+(cur===v)+'">'+l+(sm?'<small>'+sm+'</small>':'')+'</button>').join('')+'</div>';
-  $('#prSt').innerHTML=(adm?'<h4>Cocina y barra trabajan con</h4>'+seg('kmode',[['comandas','Comandas impresas','salen solas al enviar cada ronda'],['monitor','Monitores','pantallas en cocina y barra']],kdsOn()?'monitor':'comandas')+
+  $('#prSt').innerHTML=(adm?'<h4>Comandas impresas en caja</h4>'+seg('cmdSet',[['si','Sí, imprimir comandas','salen en la impresora de caja al enviar cada ronda'],['no','No imprimir','solo los monitores de cocina y barra']],cmdOn()?'si':'no')+'<p class="hint">Los monitores de cocina y barra funcionan siempre: entran con su usuario.</p>'+
       '<h4>¿Quién cobra?</h4>'+seg('cobro',[['caja','Solo caja','el mesero manda la cuenta a caja'],['todos','Meseros y caja','el mesero también puede cobrar']],S.info.cobro==='todos'?'todos':'caja')+(S.info.cobro!=='todos'&&!hasCajero()?'<p class="hint">Aún no hay usuario de caja activo: mientras, los meseros sí pueden cobrar. Créalo en Personal con el rol Cajero.</p>':''):'')+
     '<h4>¿Este dispositivo es la impresora de caja?</h4>'+seg('stOn',[['1','Sí, imprime de todos','comandas y cuentas de todos los celulares'],['0','No','solo imprime lo de aquí']],pr.station?'1':'0')+
     (pr.station?'<h4>Aquí se imprime</h4><div class="chk">'+[['cocina','Comandas de cocina'],['barra','Comandas de barra'],['tickets','Cuentas, tickets y cortes']].map(([k,l])=>'<label><input type="checkbox" data-act="stArea" data-id="'+k+'"'+(A[k]?' checked':'')+'>'+l+'</label>').join('')+'</div>'+
-      '<p class="hint">Deja este dispositivo con el sistema abierto y la pantalla encendida (se mantiene encendida sola). '+(ST_err?'<b>Error: '+esc(ST_err)+'</b>':stationJobs().length?'Imprimiendo…':'Todo impreso.')+'</p>':'')+
-    '<h4>Impresoras de caja encendidas</h4>'+(on.length?'<ul style="margin:0;padding-left:20px">'+on.map(p=>'<li>'+esc(p.name)+(p.id===pr.devId?' (este)':'')+' · '+[p.areas&&p.areas.cocina!==false?'cocina':'',p.areas&&p.areas.barra!==false?'barra':'',p.areas&&p.areas.tickets!==false?'cuentas':''].filter(Boolean).join(', ')+(p.err?' · <b>'+esc(p.err)+'</b>':'')+'</li>').join('')+'</ul>':'<p class="hint">'+(S.mode==='local'?'Modo de un solo dispositivo: activa "Sí" aquí mismo.':'Ninguna. Actívala en el celular o la computadora donde está conectada la impresora.')+'</p>')+
+      '<p class="hint">Deja este dispositivo con el sistema abierto y la pantalla encendida (se mantiene encendida sola).</p>'+
+      '<div class="lines" style="margin-top:6px"><div><span>Conexión de la impresora</span><span>'+(prOk()?'✅ '+esc((METHS[pr.method]||{}).t||''):'❌ sin conectar')+'</span></div><div><span>Pendientes por imprimir</span><span class="num">'+stationJobs().length+'</span></div><div><span>Impresas desde que abriste</span><span class="num">'+ST_n+(ST_last?' · última '+hora(ST_last):'')+'</span></div><div><span>Comandas</span><span>'+(cmdOn()?'se imprimen':'apagadas')+'</span></div>'+(ST_err?'<div><span>Error</span><b style="color:var(--red)">'+esc(ST_err)+'</b></div>':'')+'</div>':'')+
+    '<h4>Impresoras de caja encendidas</h4>'+(on.length?'<ul style="margin:0;padding-left:20px">'+on.map(p=>'<li>'+esc(p.name)+(p.id===pr.devId?' (este)':'')+' · visto hace '+Math.max(0,Math.round((Date.now()-p.at)/1000))+' s'+(p.ok===false?' · ⚠ impresora sin conectar':'')+' · '+[p.areas&&p.areas.cocina!==false?'cocina':'',p.areas&&p.areas.barra!==false?'barra':'',p.areas&&p.areas.tickets!==false?'cuentas':''].filter(Boolean).join(', ')+(p.err?' · <b>'+esc(p.err)+'</b>':'')+'</li>').join('')+'</ul>':'<p class="hint">'+(S.mode==='local'?'Modo de un solo dispositivo: activa "Sí" aquí mismo.':'Ninguna. Actívala en el celular o la computadora donde está conectada la impresora.')+'</p>')+
     '<div class="row" style="justify-content:flex-start"><button class="btn" data-act="testCmd">'+svg('print')+' Imprimir comandas de prueba</button></div>'+
     '<h4>Así salen las comandas</h4><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start">'+[['cocina',[{qty:2,name:'Coctel Mediano',note:'sin cebolla · poco picante'},{qty:1,name:'Carne Asada',note:'Término: medio'}]],['barra',[{qty:2,name:'Michelada',note:'Sabor: Mango · Cerveza: Victoria'},{qty:1,name:'Caguama Corona'}]]].map(([a,it])=>'<div class="paper" style="flex:1 1 200px;max-height:none">'+receiptHTML({ops:comandaOps({place:'Mesa 4 · Juan',round:2,area:a,waiterName:'Mesero 1',at:Date.now(),items:it})})+'</div>').join('')+'</div>';
 }
@@ -3882,7 +3887,7 @@ function rCaja(){
   $('#cajaK').innerHTML=[['Piden la cuenta',bills.length,'main'],['Por cobrar',fmt(open.reduce((a,t)=>a+tabTotal(t),0))],['Cuentas abiertas',open.length],['Efectivo en caja',fmt(cashNow())],['Cobrado hoy',fmt(ok.reduce((a,s)=>a+(+s.total||0),0))]].map(([l,v,k])=>'<div class="kpi '+(k||'')+'"><small>'+l+'</small><div class="num">'+esc(v)+'</div></div>').join('');
   $('#cajaTabs').innerHTML=open.length?open.map(t=>{const p=pendingOf(t);return'<div class="ccard'+(t.bill?' bill':'')+'"><div class="h"><b>'+esc(t.table?t.name:'Para llevar')+'</b><span class="num">'+fmt(tabTotal(t))+'</span></div>'+
     '<small>'+esc(t.client||'Sin nombre')+' · '+esc(uname(t.waiter))+' · '+mins(t.at)+'</small><div>'+(t.bill?'<span class="st" style="background:#7b3fa0;color:#fff">Pidió la cuenta</span> ':'<span class="st e">Consumiendo</span> ')+(p?'<span class="st p">'+p+' sin enviar</span>':'')+'</div>'+
-    '<div class="row"><button class="btn" data-act="cjView" data-id="'+esc(t.id)+'">Ver</button><button class="btn" data-act="cjPrint" data-id="'+esc(t.id)+'">'+svg('print')+' Cuenta</button></div>'+(!kdsOn()&&S.orders.some(o=>o.tabId===t.id)?'<button class="btn" data-act="cjCmd" data-id="'+esc(t.id)+'">'+svg('print')+' Comandas</button>':'')+'<button class="btn gold big" data-act="cjPay" data-id="'+esc(t.id)+'">'+svg('cash')+' Cobrar</button><button class="btn" data-act="cjCancel" data-id="'+esc(t.id)+'" style="color:var(--red)">Cancelar cuenta</button></div>'}).join(''):'<p class="empty" style="grid-column:1/-1">No hay cuentas abiertas.</p>';
+    '<div class="row"><button class="btn" data-act="cjView" data-id="'+esc(t.id)+'">Ver</button><button class="btn" data-act="cjPrint" data-id="'+esc(t.id)+'">'+svg('print')+' Cuenta</button></div>'+(cmdOn()&&S.orders.some(o=>o.tabId===t.id)?'<button class="btn" data-act="cjCmd" data-id="'+esc(t.id)+'">'+svg('print')+' Comandas</button>':'')+'<button class="btn gold big" data-act="cjPay" data-id="'+esc(t.id)+'">'+svg('cash')+' Cobrar</button><button class="btn" data-act="cjCancel" data-id="'+esc(t.id)+'" style="color:var(--red)">Cancelar cuenta</button></div>'}).join(''):'<p class="empty" style="grid-column:1/-1">No hay cuentas abiertas.</p>';
   const ws=S.users.filter(u=>u.active&&u.role==='mesero').concat(S.users.filter(u=>u.role!=='mesero'&&(S.sales.some(s=>s.waiter===u.id)||S.tabs.some(t=>t.waiter===u.id))));
   $('#cajaW').innerHTML=ws.length?ws.map(u=>{const c=waiterCorte(u.id),last=S.mcortes.filter(x=>x.waiter===u.id).slice(-1)[0],abT=S.tabs.filter(t=>t.waiter===u.id&&t.items.length);
     return'<tr><td data-l="Mesero"><b>'+esc(u.name)+'</b></td><td class="r num" data-l="Abiertas">'+abT.length+'</td><td class="r num" data-l="Por cobrar">'+fmt(abT.reduce((a,t)=>a+tabTotal(t),0))+'</td><td class="r num" data-l="Cobrado">'+c.cuentas+'</td><td class="r num" data-l="Efectivo">'+fmt(c.efectivo)+'</td><td class="r num" data-l="Tarjeta/Transf.">'+fmt(c.tarjeta+(c.transferencia||0))+'</td><td class="r num" data-l="Propinas">'+fmt(c.propEf+c.propTj)+'</td><td data-l="Corte">'+(last?'<span class="st l">Entregado '+hora(last.at)+'</span>':'<span class="st p">Pendiente</span>')+'</td><td><div class="row" style="margin:0;flex-wrap:nowrap"><button class="btn" data-act="cjCorte" data-id="'+esc(u.id)+'">'+svg('print')+'</button><button class="btn navy" data-act="cjRecibir" data-id="'+esc(u.id)+'">Recibir corte</button></div></td></tr>'}).join(''):'<tr><td colspan="9" class="empty">No hay meseros dados de alta.</td></tr>';
@@ -4070,7 +4075,7 @@ function render(){
   overlayOB();updNet();setTimeout(stationTick,0);
   if(gate())return;
   const u=me(),r=u.role,adm=isAdmin();
-  const allowed={soporte:['mesas','cuenta','caja','kds','admin','ventas','inventario','personal','bitacora','impresora','soporte','conteo'],admin:['mesas','cuenta','caja','kds','admin','ventas','inventario','personal','bitacora','impresora','conteo'],cajero:['caja','ventas','impresora'],mesero:['mesas','cuenta','mis','impresora'],cocina:['kds','impresora'],barra:['kds','impresora']}[r];
+  const allowed={soporte:['mesas','cuenta','caja','kds','admin','ventas','inventario','personal','bitacora','impresora','soporte','conteo'],admin:['mesas','cuenta','caja','kds','admin','ventas','inventario','personal','bitacora','impresora','conteo'],cajero:['caja','ventas','impresora'],mesero:['mesas','cuenta','mis','impresora'],cocina:['kds'],barra:['kds']}[r];
   if(!allowed.includes(S.view))S.view=homeView();
   if(S.view==='kds'&&(r==='cocina'||r==='barra'))S.kArea=r;if(S.view==='kds'&&!AREAS[S.kArea])S.kArea='cocina';
   if(S.view==='cuenta'&&!S.open&&!S.openTable)S.view='mesas';
@@ -4082,7 +4087,7 @@ function render(){
   const porCobrar=S.tabs.filter(t=>t.bill&&t.items.length).length;
   const items=adm?[['mesas','palm','Salón'],['caja','cash','Caja',porCobrar]].concat(kdsOn()?[['kds:cocina','chef','Cocina',nk('cocina')],['kds:barra','bar','Barra',nk('barra')]]:[],[['admin','gear','Administración',alerts+low]]).concat(r==='soporte'?[['soporte','key','Soporte']]:[]):r==='mesero'?[['mesas','palm','Salón'],['mis','people','Mi perfil y corte']]:r==='cocina'||r==='barra'?[['kds:'+r,r==='cocina'?'chef':'bar',r==='cocina'?'Pedidos de cocina':'Pedidos de barra']]:r==='cajero'?[['caja','cash','Cobrar',porCobrar],['ventas','doc','Efectivo y cortes',needCut()?'!':0]]:[];
   const bt=backTarget();
-  $('#nav').innerHTML=(bt?'<button class="back" data-act="goBack" aria-label="Regresar">'+svg('send')+'Atrás</button>':'')+items.map(([k,ic,l,b])=>{const [v,a]=k.split(':'),cur=a?S.view==='kds'&&S.kArea===a:(S.view===v||(v==='mesas'&&S.view==='cuenta')||(v==='admin'&&['ventas','inventario','personal','bitacora','conteo'].includes(S.view)));return'<button data-act="nav" data-id="'+k+'" aria-current="'+cur+'">'+svg(ic)+l+(b?'<span class="badge">'+b+'</span>':'')+'</button>'}).join('')+('<button class="prn" data-act="nav" data-id="impresora" aria-label="Impresora: '+(prOk()?'lista':'sin conectar')+'" aria-current="'+(S.view==='impresora')+'">'+svg('print')+'<span class="pd'+(prOk()?' on':'')+'"></span></button>')+'<button class="me" data-act="account"><span class="av" style="display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;color:#fff;font-size:13px;font-weight:700;background:'+colorOf(u.id)+'">'+esc(u.name.slice(0,1).toUpperCase())+'</span>'+esc(u.name)+(r==='soporte'?' · soporte':'')+'</button>';
+  $('#nav').innerHTML=(bt?'<button class="back" data-act="goBack" aria-label="Regresar">'+svg('send')+'Atrás</button>':'')+items.map(([k,ic,l,b])=>{const [v,a]=k.split(':'),cur=a?S.view==='kds'&&S.kArea===a:(S.view===v||(v==='mesas'&&S.view==='cuenta')||(v==='admin'&&['ventas','inventario','personal','bitacora','conteo'].includes(S.view)));return'<button data-act="nav" data-id="'+k+'" aria-current="'+cur+'">'+svg(ic)+l+(b?'<span class="badge">'+b+'</span>':'')+'</button>'}).join('')+(r==='cocina'||r==='barra'?'':'<button class="prn" data-act="nav" data-id="impresora" aria-label="Impresora: '+(prOk()?'lista':'sin conectar')+'" aria-current="'+(S.view==='impresora')+'">'+svg('print')+'<span class="pd'+(prOk()?' on':'')+'"></span></button>')+'<button class="me" data-act="account"><span class="av" style="display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;color:#fff;font-size:13px;font-weight:700;background:'+colorOf(u.id)+'">'+esc(u.name.slice(0,1).toUpperCase())+'</span>'+esc(u.name)+(r==='soporte'?' · soporte':'')+'</button>';
   $$('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+S.view));
   $('#mbar').classList.toggle('on',S.view==='cuenta');
   $('#prBack').hidden=!adm;
@@ -4130,13 +4135,13 @@ function rCuenta(){
     return'<div class="pw"><button class="prod" data-act="add" data-id="'+esc(p.id)+'"'+(out?' disabled':'')+'>'+(n?'<span class="n">'+n+'</span>':'')+(S.imgs[p.id]?'<span class="ph" style="background-image:url('+S.imgs[p.id]+')"></span>':'<span class="ico" style="background:'+col+'">'+svg(k)+'</span>')+'<b>'+esc(p.name)+'</b><i'+(p.track&&st<=p.min&&canInv()?' class="low"':'')+'>'+(out?'Agotado':p.track&&canInv()?'Quedan '+st:rq?'Elige opción':AREAS[p.area])+'</i><span class="pr num">'+fmt(p.price)+'</span></button>'+(out?'':'<button class="pnote" data-act="addNote" data-id="'+esc(p.id)+'" aria-label="Agregar '+esc(p.name)+' con nota">'+svg('note')+'</button>')+'</div>'}).join(''):'<p class="empty">'+(S.catalog.length?'Nada coincide con tu búsqueda.':'Aún no hay productos.')+'</p>';
   const tot=tabTotal(t),n=t?t.items.reduce((a,i)=>a+i.qty,0):0,pend=pendingOf(t),os=t?ordersOf(t.id):[],ready=os.filter(o=>o.status==='listo');
   const ks={nuevo:0,prep:0,listo:0};os.forEach(o=>ks[o.status]=(ks[o.status]||0)+1);
-  const cm=t&&!kdsOn()?S.orders.filter(o=>o.tabId===t.id):[],cmP=cm.filter(o=>!o.printed).length,cmOk=cm.length-cmP;
-  const stat=t?(t.bill?'<span class="st" style="background:#7b3fa0;color:#fff">Pidió la cuenta</span>':'<span class="st e">Cuenta abierta</span>')+(t.rounds?'<span class="st e">'+t.rounds+(t.rounds===1?' ronda enviada':' rondas enviadas')+'</span>':'')+(kdsOn()?(ks.nuevo?'<span class="st e">'+ks.nuevo+' recibido</span>':''):(cmOk?'<span class="st l">'+cmOk+(cmOk===1?' comanda impresa':' comandas impresas')+'</span>':'')+(cmP?'<span class="st p">'+cmP+' esperando impresora</span>'+(stationOnline()?'':'<span class="st" style="background:var(--red);color:#fff">Impresora de caja apagada</span>'):''))+(ks.prep?'<span class="st k">'+ks.prep+' preparando</span>':'')+(ks.listo?'<span class="st l">'+ks.listo+' listo</span>':''):'';
+  const cm=t&&cmdOn()?S.orders.filter(o=>o.tabId===t.id):[],cmP=cm.filter(o=>!o.printed).length,cmOk=cm.length-cmP;
+  const stat=t?(t.bill?'<span class="st" style="background:#7b3fa0;color:#fff">Pidió la cuenta</span>':'<span class="st e">Cuenta abierta</span>')+(t.rounds?'<span class="st e">'+t.rounds+(t.rounds===1?' ronda enviada':' rondas enviadas')+'</span>':'')+(!cmdOn()?(ks.nuevo?'<span class="st e">'+ks.nuevo+' recibido</span>':''):(cmOk?'<span class="st l">'+cmOk+(cmOk===1?' comanda impresa':' comandas impresas')+'</span>':'')+(cmP?'<span class="st p">'+cmP+' esperando impresora</span>'+(stationOnline()?'':'<span class="st" style="background:var(--red);color:#fff">Impresora de caja apagada</span>'):''))+(ks.prep?'<span class="st k">'+ks.prep+' preparando</span>':'')+(ks.listo?'<span class="st l">'+ks.listo+' listo</span>':''):'';
   $('#ticket').innerHTML='<div class="thead"><h2>'+esc(name)+'</h2>'+(t?'<button class="cli" data-act="editClient">'+svg('people')+(t.client?esc(t.client)+(t.people?' · '+t.people+' personas':''):'Agregar nombre del cliente')+' '+svg('note')+'</button>':'')+'<div><small>Mesero: '+esc(uname(waiter))+(t?' · abierta '+hora(t.at):'')+'</small></div><div class="tstat">'+stat+'</div></div>'+
     (ready.length?'<div class="ready"><span>'+svg('bell')+' Listo en '+[...new Set(ready.map(o=>AREAS[o.area].toLowerCase()))].join(' y ')+'</span><button class="btn" data-act="served">Ya lo serví</button></div>':'')+
     '<div class="items">'+(t&&t.items.length?t.items.map((i,k)=>{const unsent=i.qty-(i.sent||0);return'<div class="it'+(S.flash===i.lid?' flash':'')+'"><div class="nm">'+esc(i.name)+(i.note?'<span class="nt">'+esc(i.note)+'</span>':'')+(i.cort?'<span class="nt" style="color:#7b3fa0;font-weight:600">🎁 Cortesía · '+esc(i.cortWhy||'')+'</span>':'')+'</div><b class="pz num">'+(i.cort?'Gratis':fmt(i.price*i.qty))+'</b><div class="sm"><span class="num">'+(i.cort?'<s>'+fmt(i.orig||0)+'</s>':fmt(i.price)+' c/u')+'</span>'+(unsent>0?'<span class="st p">'+unsent+' por enviar</span>':'<span class="st e">Enviado</span>')+'</div><div class="qty">'+(!i.cort&&i.price>0?'<button class="ibtn" data-act="cortIt" data-id="'+k+'" aria-label="Dar cortesía" title="Cortesía">'+svg('gift')+'</button>':'')+'<button class="ibtn" data-act="noteIt" data-id="'+k+'" aria-label="Nota">'+svg('note')+'</button><button class="ibtn" data-act="dec" data-id="'+k+'" aria-label="Quitar uno">−</button><b class="num">'+(+i.qty)+'</b>'+(i.cort?'':'<button class="ibtn" data-act="inc" data-id="'+k+'" aria-label="Agregar uno">+</button>')+'</div></div>'}).join(''):'<p class="empty">Toca un producto para agregarlo. Usa el lápiz del producto para pedirlo con nota: sin cebolla, con qué cerveza, término…</p>')+'</div>'+
     '<div class="tfoot"><div class="total"><span>Cuenta · '+n+' art.</span><strong class="num">'+fmt(tot)+'</strong></div>'+
-    '<button class="btn navy big" data-act="send"'+(pend?'':' disabled')+'>'+svg('send')+(pend?(kdsOn()?'Enviar '+pend+' a cocina / barra':'Enviar '+pend+' e imprimir comanda'):'Todo enviado · la cuenta sigue abierta')+'</button>'+
+    '<button class="btn navy big" data-act="send"'+(pend?'':' disabled')+'>'+svg('send')+(pend?(!cmdOn()?'Enviar '+pend+' a cocina / barra':'Enviar '+pend+' e imprimir comanda'):'Todo enviado · la cuenta sigue abierta')+'</button>'+
     (canCharge()?'<div class="row"><button class="btn big" data-act="bill"'+(tot>0?'':' disabled')+' style="flex:1 1 40%">Pidió la cuenta</button><button class="btn gold big" data-act="pay"'+(tot>0?'':' disabled')+' style="flex:1 1 50%">Cerrar y cobrar</button></div>':'<button class="btn gold big" data-act="bill"'+(tot>0?'':' disabled')+'>'+svg('cash')+(t&&t.bill?'Ya está en caja · volver a imprimir cuenta':'Pidió la cuenta · mandar a caja')+'</button>')+
     '<div class="row">'+(t&&tot>0?'<button class="btn" data-act="printBill">'+svg('print')+' Imprimir cuenta</button>':'')+(cm.length?'<button class="btn navy" data-act="comandas">'+svg('print')+' Imprimir comandas</button>':'')+(t&&t.table?'<button class="btn" data-act="moveTab">Cambiar mesa</button>':'')+(t?'<button class="btn" data-act="delTab">Cancelar cuenta</button>':'')+'</div></div>';
   $('#mTotal').textContent=fmt(tot);$('#mSend').disabled=!pend;$('#mbar [data-act=pay]').hidden=!canCharge();$('#mSend').textContent=pend?'Enviar '+pend:'Enviado';
@@ -4159,10 +4164,10 @@ function rAdmin(){
     ['inventario','box','#e09a00','Menú y precios','Editar menú, precios, opciones e inventario',low?low+' por acabarse':'Existencias en orden',low],
     ['conteo','box','#8a5a00','Inventario','Barra y bodega · conteo diario',(S.conteos.find(x=>x.id===today()&&x.kind==='inv')?'Conteo de hoy hecho':'Conteo de hoy pendiente')+(invLowList().length?' · '+invLowList().length+' por surtir':''),invLowList().length>0],
     ['personal','people','#2e8b57','Personal y mesas','Usuarios, PIN, roles, reparto de mesas',act+' usuarios · '+S.tables.length+' mesas'],
-    ...(kdsOn()?[['kds:cocina','chef','#f2602e','Monitor cocina','Pedidos de alimentos en vivo',S.orders.filter(o=>o.area==='cocina'&&o.status!=='entregado').length+' pedidos activos'],
+    ...(true?[['kds:cocina','chef','#f2602e','Monitor cocina','Pedidos de alimentos en vivo',S.orders.filter(o=>o.area==='cocina'&&o.status!=='entregado').length+' pedidos activos'],
     ['kds:barra','bar','#7b3fa0','Monitor barra','Bebidas, cervezas y micheladas',S.orders.filter(o=>o.area==='barra'&&o.status!=='entregado').length+' pedidos activos']]:[]),
     ['caja','cash','#1f7a4d','Caja','Cobrar cuentas y recibir cortes de meseros',S.tabs.filter(t=>t.bill&&t.items.length).length+' piden la cuenta · '+fmt(cashNow())+' en caja'],
-    ['impresora','print','#333f4f','Impresora y comandas',kdsOn()?'Bluetooth, USB o Windows · probar tickets':'Comandas de cocina y barra, tickets e impresora de caja',(METHS[pr.method]||METHS.pdf).t+' · '+(prOk()?'lista':'sin conectar')+(pr.station?' · impresora de caja':'')],
+    ['impresora','print','#333f4f','Impresora y comandas',!cmdOn()?'Bluetooth, USB o Windows · probar tickets':'Comandas de cocina y barra, tickets e impresora de caja',(METHS[pr.method]||METHS.pdf).t+' · '+(prOk()?'lista':'sin conectar')+(pr.station?' · impresora de caja':'')],
     ['mesas','palm','#0a3a66','Salón','Mesas y cuentas abiertas',open+' cuentas abiertas']];
   $('#tiles').innerHTML=T.map(([k,ic,col,t,d,st,al])=>'<button class="tile" data-act="nav" data-id="'+k+'"><span class="ico" style="background:'+col+'">'+svg(ic)+'</span><b>'+t+'</b><span>'+d+'</span><em class="num'+(al?' al':'')+'">'+esc(st)+'</em></button>').join('');
 }
@@ -4225,7 +4230,7 @@ function sendOrder(){
   const areas=Object.keys(by);if(!areas.length)return;
   t.rounds=(+t.rounds||0)+1;for(const a of areas)write('orders/'+uid(),{tabId:t.id,place:placeOf(t),round:t.rounds,llevar:!t.table,waiter:t.waiter,waiterName:uname(t.waiter),area:a,items:by[a],at:Date.now(),status:'nuevo',by:S.me},true);
   saveTab(t);logEv('pedidos','Envió ronda '+t.rounds,placeOf(t)+' → '+areas.map(a=>AREAS[a]+': '+by[a].map(i=>i.qty+'× '+i.name+(i.note?' ('+i.note+')':'')).join(', ')).join(' | '));
-  if(kdsOn())toast('Ronda '+t.rounds+' enviada a '+areas.map(a=>AREAS[a].toLowerCase()).join(' y ')+'. La cuenta sigue abierta.');
+  if(!cmdOn())toast('Ronda '+t.rounds+' enviada a '+areas.map(a=>AREAS[a].toLowerCase()).join(' y ')+'. La cuenta sigue abierta.');
   else toast('Ronda '+t.rounds+': comanda de '+areas.map(a=>AREAS[a].toLowerCase()).join(' y ')+(pr.station||stationOnline()?' a la impresora.':'. Ojo: no hay impresora de caja encendida; se imprime en cuanto se conecte.'));
 }
 function cancelToStations(t,items,why){const by={};for(const i of items){const p=S.catalog.find(x=>x.id===i.pid),a=i.area||(p?p.area:'cocina');(by[a]||(by[a]=[])).push({name:i.name,qty:i.qty,note:why})}
@@ -4282,6 +4287,7 @@ const ACT={
       logEv('ventas','Caja recibió corte de mesero',c.name+' · '+c.cuentas+' cuentas · '+fmt(c.total));toast('Corte de '+c.name+' recibido');ACT.cjCorte(id)})},
   stOn:v=>{pr.station=v==='1';if(pr.station){pr.stationSince=Date.now();pr.stAreas=pr.stAreas||{cocina:true,barra:true,tickets:true}}savePr();logEv('personal',pr.station?'Activó impresora de caja en este dispositivo':'Desactivó impresora de caja',devName());heartbeat(true);wakeOn();render()},
   stArea:k=>{pr.stAreas={cocina:true,barra:true,tickets:true,...(pr.stAreas||{})};pr.stAreas[k]=!pr.stAreas[k];savePr();heartbeat(true);render()},
+  cmdSet:v=>{if(!isAdmin())return;S.info={...S.info,cmd:v,kmode:'comandas'};write('config/catalog',catDoc());logEv('personal','Cambió impresión de comandas',v==='no'?'No imprimir':'Imprimir en caja',true);render()},
   kmode:v=>{if(!isAdmin())return;S.info={...S.info,kmode:v};write('config/catalog',catDoc());logEv('personal','Cambió modo de cocina y barra',v==='monitor'?'Monitores':'Comandas impresas',true);render()},
   cobro:v=>{if(!isAdmin())return;S.info={...S.info,cobro:v};write('config/catalog',catDoc());logEv('personal','Cambió quién cobra',v==='todos'?'Meseros y caja':'Solo caja',true);render()},
   testCmd:()=>{const at=Date.now(),w=uname(S.me);printOps([...comandaOps({place:'Mesa 1 · Prueba',round:1,area:'cocina',waiterName:w,at,items:[{qty:2,name:'Coctel Mediano',note:'sin cebolla · poco picante'},{qty:1,name:'Carne Asada',note:'Término: medio'}]}),...comandaOps({place:'Mesa 1 · Prueba',round:1,area:'barra',waiterName:w,at,items:[{qty:2,name:'Michelada',note:'Sabor: Mango · Cerveza: Victoria · chamoy'},{qty:1,name:'Caguama Corona'}]})],'comandas-prueba.pdf')},
@@ -4524,7 +4530,7 @@ function payModal(t){
     if(m==='transferencia'){sale.ref=$('#tref').value.trim();sale.evid=!!evImg;if(evImg)write('evid/'+folio,{src:evImg,at:sale.at,folio,by:S.me},true)}
     moveStock(sale.items,-1);write('sales/'+uid(),sale,true);write('tabs/'+t.id,null,true);
     logEv('ventas','Cerró cuenta y cobró',sale.folio+' · '+sale.tableName+(sale.client?' · '+sale.client:'')+' · '+fmt(sale.total)+' ('+METHODS[m]+(sale.ref?' ref. '+sale.ref:'')+(sale.evid?' con foto':'')+', propina '+fmt(tip)+')');
-    S.open=S.openTable=null;S.view=role()==='cajero'||S.payFrom==='caja'?'caja':'mesas';S.payFrom='';render();ticketModal(sale,'Cobrado ✓ · '+sale.tableName);if(pr.auto)printTicket(sale)};
+    S.open=S.openTable=null;S.view=role()==='cajero'||S.payFrom==='caja'?'caja':'mesas';S.payFrom='';render();ticketModal(sale,'Cobrado ✓ · '+sale.tableName);if(S.info.autoTk!==false)printTicket(sale)};
 }
 
 /* ---------- eventos ---------- */
@@ -4537,7 +4543,7 @@ $('#fondo').value=ls.get('lcb-fondo')||'';
 $('#logSrc').addEventListener('change',e=>{S.logSrc=e.target.value;rLog()});$('#logUser').addEventListener('change',rLog);$('#logQ').addEventListener('input',rLog);
 for(const [id,k] of[['bName','biz'],['bTag','tag'],['bCity','city'],['bTel','tel'],['bFoot','foot']])$('#'+id).addEventListener('change',e=>{const old=S.info[k];S.info={...S.info,[k]:e.target.value.trim()||BIZ0[k]};write('config/catalog',catDoc());logEv('personal','Cambió datos del ticket',old+' → '+S.info[k])});
 $('#prMeth').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(!b)return;pr.method=b.dataset.m;savePr();render()});
-$('#prCfg').addEventListener('click',e=>{const b=e.target.closest('[data-v]'),g=b&&b.closest('[data-pk]');if(!g)return;const k=g.dataset.pk,v=b.dataset.v;pr[k]=v==='true'?true:v==='false'?false:/^\d+$/.test(v)?+v:v;if(k==='paper')logoBits=null;savePr();rPrinter()});
+$('#prCfg').addEventListener('click',e=>{const b=e.target.closest('[data-v]'),g=b&&b.closest('[data-pk]');if(!g)return;const k=g.dataset.pk,v=b.dataset.v;if(k==='auto'){S.info={...S.info,autoTk:v==='true'};write('config/catalog',catDoc());logEv('personal','Cambió impresión de ticket al cobrar',v==='true'?'Automática':'Solo al pedirlo')}pr[k]=v==='true'?true:v==='false'?false:/^\d+$/.test(v)?+v:v;if(k==='paper')logoBits=null;savePr();rPrinter()});
 $('#supKeyF').addEventListener('submit',e=>{e.preventDefault();const c=supCfg(),o=$('#skOld').value.trim().toUpperCase(),n=$('#skNew').value.trim().toUpperCase();
   if(supHash(o,c.salt)!==c.hash){$('#skE').textContent='La llave actual no es correcta.';return}if(n.length<10){$('#skE').textContent='La nueva llave debe tener al menos 10 caracteres.';return}if(n!==$('#skNew2').value.trim().toUpperCase()){$('#skE').textContent='Las llaves nuevas no coinciden.';return}
   const salt=Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,'0')).join('');S.info={...S.info,sup:{salt,hash:supHash(n,salt)}};write('config/catalog',catDoc());logEv('soporte','Cambió la llave maestra','',true);$('#supKeyF').reset();$('#skE').textContent='';toast('Llave maestra actualizada')});
