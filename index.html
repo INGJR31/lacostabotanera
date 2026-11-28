@@ -3541,7 +3541,7 @@ function rSoporte(){
 
 /* ---------- acceso ---------- */
 function boot(){S.me=ls.get('lcb-me');if(S.me==='__soporte')S.me=null;const want=(new URLSearchParams(location.search).get('v')||'').replace(/[^a-z]/g,'');if(me()){S.view=want||homeView();ensureLogSub()}else if(want)S.wantView=want;render()}
-const homeView=()=>({cocina:kdsOn()?'kds':'conteo',barra:kdsOn()?'kds':'conteo',cajero:'caja'})[role()]||'mesas';
+const homeView=()=>({cocina:'kds',barra:'kds',cajero:'caja'})[role()]||'mesas';
 function gate(){
   const g=$('#gate');
   if(!S.ready){g.hidden=false;$('#app').hidden=true;const lp=g.querySelector('.box p');if(lp&&S.note)lp.textContent=S.note;if(S.cloud&&S.note&&!g.querySelector('#gAct')){const d=document.createElement('div');d.id='gAct';d.className='row';d.style.justifyContent='center';d.innerHTML='<button class="btn gold" onclick="location.reload()">Reintentar</button><button class="btn" data-act="devOut">Desconectar dispositivo</button>';g.querySelector('.box').appendChild(d)}return true}
@@ -3844,7 +3844,8 @@ function heartbeat(force){if(S.mode==='local'||!S.ready)return;if(!pr.station&&!
 async function wakeOn(){try{if(pr.station&&navigator.wakeLock&&document.visibilityState==='visible'&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>wake=null)}if(!pr.station&&wake){wake.release();wake=null}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{wakeOn();if(document.visibilityState==='visible')stationTick()});
 setInterval(()=>{heartbeat();stationTick()},5000);
-function stationJobs(){if(!pr.station||!S.ready)return[];const A={cocina:true,barra:true,tickets:true,...(pr.stAreas||{})},since=(+pr.stationSince||0)-60000,j=[];
+setInterval(()=>{if(pr.station&&S.mode==='db'&&db&&db.refresh&&navigator.onLine!==false){try{db.refresh('orders');db.refresh('printq')}catch(e){}}},6000);
+function stationJobs(){if(!pr.station||!S.ready)return[];const A={cocina:true,barra:true,tickets:true,...(pr.stAreas||{})},since=(+pr.stationSince||0)-30*60000,j=[];
   if(!kdsOn())for(const o of S.orders)if(!o.printed&&A[o.area]&&(+(o.rq||o.at)||0)>=since&&!ST_done.has(o.id+':'+(o.rq||0)))j.push({k:'o',o,at:o.rq||o.at});
   if(A.tickets)for(const q of S.printq)if(!ST_done.has(q.id))j.push({k:'q',o:q,at:q.at});
   return j.sort((a,b)=>a.at-b.at)}
@@ -3954,7 +3955,7 @@ function makeSupaDB(sb){
     async get(){return mkDoc(path,loaded[colOf(path)]!=='server')},
     onSnapshot:sub(colOf(path),path)});
   const mkQ=(col,o,l)=>({orderBy:(f,d)=>mkQ(col,[f,d||'asc'],l),limit:n=>mkQ(col,o,n),where:()=>mkQ(col,o,l),onSnapshot:(cb,err)=>sub(col,null,o,l)(cb,err),doc:id=>doc(col+'/'+(id||uid()))});
-  return{doc,collection:col=>mkQ(col,null,0),isLive:()=>live};
+  return{doc,collection:col=>mkQ(col,null,0),isLive:()=>live,refresh:col=>refresh(col)};
 }
 function sbHelp(m){return /does not exist|42P01|schema cache|Could not find the table/i.test(m)?'Falta crear la base de datos: en Supabase → SQL Editor pega setup-completo.sql y toca Run. (Detalle: '+m+')':/permission denied|42501/i.test(m)?'La cuenta no tiene permiso sobre la tabla: en Supabase → SQL Editor corre otra vez setup-completo.sql. (Detalle: '+m+')':/JWT|token|expired/i.test(m)?'La sesión del dispositivo venció: toca Salir y vuelve a conectar. (Detalle: '+m+')':'Error del servidor: '+m}
 function cloudSetup(msg){
@@ -4069,7 +4070,7 @@ function render(){
   overlayOB();updNet();setTimeout(stationTick,0);
   if(gate())return;
   const u=me(),r=u.role,adm=isAdmin();
-  const allowed={soporte:['mesas','cuenta','caja','kds','admin','ventas','inventario','personal','bitacora','impresora','soporte','conteo'],admin:['mesas','cuenta','caja','kds','admin','ventas','inventario','personal','bitacora','impresora','conteo'],cajero:['caja','ventas','impresora'],mesero:['mesas','cuenta','mis','impresora'],cocina:[kdsOn()?'kds':'','conteo','impresora'],barra:[kdsOn()?'kds':'','conteo','impresora']}[r];
+  const allowed={soporte:['mesas','cuenta','caja','kds','admin','ventas','inventario','personal','bitacora','impresora','soporte','conteo'],admin:['mesas','cuenta','caja','kds','admin','ventas','inventario','personal','bitacora','impresora','conteo'],cajero:['caja','ventas','impresora'],mesero:['mesas','cuenta','mis','impresora'],cocina:['kds','impresora'],barra:['kds','impresora']}[r];
   if(!allowed.includes(S.view))S.view=homeView();
   if(S.view==='kds'&&(r==='cocina'||r==='barra'))S.kArea=r;if(S.view==='kds'&&!AREAS[S.kArea])S.kArea='cocina';
   if(S.view==='cuenta'&&!S.open&&!S.openTable)S.view='mesas';
@@ -4079,7 +4080,7 @@ function render(){
   $('#ventasBack').hidden=!adm;
   const alerts=S.log.filter(l=>l.alert).length,low=lowList().length,nk=a=>S.orders.filter(o=>o.area===a&&(o.status==='nuevo'||(o.cancel&&o.status!=='entregado'))).length;
   const porCobrar=S.tabs.filter(t=>t.bill&&t.items.length).length;
-  const items=adm?[['mesas','palm','Salón'],['caja','cash','Caja',porCobrar]].concat(kdsOn()?[['kds:cocina','chef','Cocina',nk('cocina')],['kds:barra','bar','Barra',nk('barra')]]:[],[['admin','gear','Administración',alerts+low]]).concat(r==='soporte'?[['soporte','key','Soporte']]:[]):r==='mesero'?[['mesas','palm','Salón'],['mis','people','Mi perfil y corte']]:r==='cocina'||r==='barra'?(kdsOn()?[['kds:'+r,r==='cocina'?'chef':'bar','Monitor']]:[]).concat([['conteo','box','Inventario']]):r==='cajero'?[['caja','cash','Cobrar',porCobrar],['ventas','doc','Efectivo y cortes',needCut()?'!':0]]:[];
+  const items=adm?[['mesas','palm','Salón'],['caja','cash','Caja',porCobrar]].concat(kdsOn()?[['kds:cocina','chef','Cocina',nk('cocina')],['kds:barra','bar','Barra',nk('barra')]]:[],[['admin','gear','Administración',alerts+low]]).concat(r==='soporte'?[['soporte','key','Soporte']]:[]):r==='mesero'?[['mesas','palm','Salón'],['mis','people','Mi perfil y corte']]:r==='cocina'||r==='barra'?[['kds:'+r,r==='cocina'?'chef':'bar',r==='cocina'?'Pedidos de cocina':'Pedidos de barra']]:r==='cajero'?[['caja','cash','Cobrar',porCobrar],['ventas','doc','Efectivo y cortes',needCut()?'!':0]]:[];
   const bt=backTarget();
   $('#nav').innerHTML=(bt?'<button class="back" data-act="goBack" aria-label="Regresar">'+svg('send')+'Atrás</button>':'')+items.map(([k,ic,l,b])=>{const [v,a]=k.split(':'),cur=a?S.view==='kds'&&S.kArea===a:(S.view===v||(v==='mesas'&&S.view==='cuenta')||(v==='admin'&&['ventas','inventario','personal','bitacora','conteo'].includes(S.view)));return'<button data-act="nav" data-id="'+k+'" aria-current="'+cur+'">'+svg(ic)+l+(b?'<span class="badge">'+b+'</span>':'')+'</button>'}).join('')+('<button class="prn" data-act="nav" data-id="impresora" aria-label="Impresora: '+(prOk()?'lista':'sin conectar')+'" aria-current="'+(S.view==='impresora')+'">'+svg('print')+'<span class="pd'+(prOk()?' on':'')+'"></span></button>')+'<button class="me" data-act="account"><span class="av" style="display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;color:#fff;font-size:13px;font-weight:700;background:'+colorOf(u.id)+'">'+esc(u.name.slice(0,1).toUpperCase())+'</span>'+esc(u.name)+(r==='soporte'?' · soporte':'')+'</button>';
   $$('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+S.view));
@@ -4130,7 +4131,7 @@ function rCuenta(){
   const tot=tabTotal(t),n=t?t.items.reduce((a,i)=>a+i.qty,0):0,pend=pendingOf(t),os=t?ordersOf(t.id):[],ready=os.filter(o=>o.status==='listo');
   const ks={nuevo:0,prep:0,listo:0};os.forEach(o=>ks[o.status]=(ks[o.status]||0)+1);
   const cm=t&&!kdsOn()?S.orders.filter(o=>o.tabId===t.id):[],cmP=cm.filter(o=>!o.printed).length,cmOk=cm.length-cmP;
-  const stat=t?(t.bill?'<span class="st" style="background:#7b3fa0;color:#fff">Pidió la cuenta</span>':'<span class="st e">Cuenta abierta</span>')+(t.rounds?'<span class="st e">'+t.rounds+(t.rounds===1?' ronda enviada':' rondas enviadas')+'</span>':'')+(kdsOn()?(ks.nuevo?'<span class="st e">'+ks.nuevo+' recibido</span>':''):(cmOk?'<span class="st l">'+cmOk+(cmOk===1?' comanda impresa':' comandas impresas')+'</span>':'')+(cmP?'<span class="st p">'+cmP+' esperando impresora</span>':''))+(ks.prep?'<span class="st k">'+ks.prep+' preparando</span>':'')+(ks.listo?'<span class="st l">'+ks.listo+' listo</span>':''):'';
+  const stat=t?(t.bill?'<span class="st" style="background:#7b3fa0;color:#fff">Pidió la cuenta</span>':'<span class="st e">Cuenta abierta</span>')+(t.rounds?'<span class="st e">'+t.rounds+(t.rounds===1?' ronda enviada':' rondas enviadas')+'</span>':'')+(kdsOn()?(ks.nuevo?'<span class="st e">'+ks.nuevo+' recibido</span>':''):(cmOk?'<span class="st l">'+cmOk+(cmOk===1?' comanda impresa':' comandas impresas')+'</span>':'')+(cmP?'<span class="st p">'+cmP+' esperando impresora</span>'+(stationOnline()?'':'<span class="st" style="background:var(--red);color:#fff">Impresora de caja apagada</span>'):''))+(ks.prep?'<span class="st k">'+ks.prep+' preparando</span>':'')+(ks.listo?'<span class="st l">'+ks.listo+' listo</span>':''):'';
   $('#ticket').innerHTML='<div class="thead"><h2>'+esc(name)+'</h2>'+(t?'<button class="cli" data-act="editClient">'+svg('people')+(t.client?esc(t.client)+(t.people?' · '+t.people+' personas':''):'Agregar nombre del cliente')+' '+svg('note')+'</button>':'')+'<div><small>Mesero: '+esc(uname(waiter))+(t?' · abierta '+hora(t.at):'')+'</small></div><div class="tstat">'+stat+'</div></div>'+
     (ready.length?'<div class="ready"><span>'+svg('bell')+' Listo en '+[...new Set(ready.map(o=>AREAS[o.area].toLowerCase()))].join(' y ')+'</span><button class="btn" data-act="served">Ya lo serví</button></div>':'')+
     '<div class="items">'+(t&&t.items.length?t.items.map((i,k)=>{const unsent=i.qty-(i.sent||0);return'<div class="it'+(S.flash===i.lid?' flash':'')+'"><div class="nm">'+esc(i.name)+(i.note?'<span class="nt">'+esc(i.note)+'</span>':'')+(i.cort?'<span class="nt" style="color:#7b3fa0;font-weight:600">🎁 Cortesía · '+esc(i.cortWhy||'')+'</span>':'')+'</div><b class="pz num">'+(i.cort?'Gratis':fmt(i.price*i.qty))+'</b><div class="sm"><span class="num">'+(i.cort?'<s>'+fmt(i.orig||0)+'</s>':fmt(i.price)+' c/u')+'</span>'+(unsent>0?'<span class="st p">'+unsent+' por enviar</span>':'<span class="st e">Enviado</span>')+'</div><div class="qty">'+(!i.cort&&i.price>0?'<button class="ibtn" data-act="cortIt" data-id="'+k+'" aria-label="Dar cortesía" title="Cortesía">'+svg('gift')+'</button>':'')+'<button class="ibtn" data-act="noteIt" data-id="'+k+'" aria-label="Nota">'+svg('note')+'</button><button class="ibtn" data-act="dec" data-id="'+k+'" aria-label="Quitar uno">−</button><b class="num">'+(+i.qty)+'</b>'+(i.cort?'':'<button class="ibtn" data-act="inc" data-id="'+k+'" aria-label="Agregar uno">+</button>')+'</div></div>'}).join(''):'<p class="empty">Toca un producto para agregarlo. Usa el lápiz del producto para pedirlo con nota: sin cebolla, con qué cerveza, término…</p>')+'</div>'+
