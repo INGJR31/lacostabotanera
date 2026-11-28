@@ -3697,7 +3697,7 @@ async function escpos(s){
   for(const o of ops){
     if(o.t==='logo'){const L=await loadLogoBits();if(L)b.push(0x1b,0x61,1,...raster(L,P.dots));continue}
     if(o.t==='qr'){const q=qrBits(o.txt,P.dots);if(q)b.push(0x1b,0x61,1,...raster(q,P.dots));continue}
-    b.push(0x1b,0x61,al[o.a],0x1b,0x45,o.b?1:0,0x1d,0x21,o.big?0x11:o.tall?0x01:0,...enc(o.s),0x0a)}
+    b.push(0x1b,0x61,al[o.a],0x1b,0x45,o.b?1:0,0x1d,0x21,o.big?0x11:o.tall?0x01:0,0x1d,0x42,o.inv?1:0,...enc(o.s),0x0a);if(o.inv)b.push(0x1d,0x42,0)}
   b.push(0x1d,0x21,0,0x1b,0x45,0,0x1b,0x61,0,0x1b,0x64,4,0x1d,0x56,0x42,0);return new Uint8Array(b);
 }
 let usbDev=null,usbEp=null;
@@ -3719,7 +3719,7 @@ function receiptHTML(s,scale){
   return'<div class="rcp" style="width:'+P.mm+'mm;font-size:'+fs+'mm">'+ops.map(o=>{
     if(o.t==='logo')return'<img src="'+LOGOBN+'" alt="" style="display:block;width:84%;margin:0 auto 1mm;image-rendering:pixelated">';
     if(o.t==='qr'){const q=makeQR(o.txt);return q?'<div style="width:62%;margin:1.5mm auto 0.5mm">'+q.createSvgTag({cellSize:2,margin:1,scalable:true})+'</div>':''}
-    return'<div style="text-align:'+({l:'left',c:'center',r:'right'})[o.a]+';font-weight:'+(o.b?700:400)+(o.big?';font-size:2em;line-height:1.1':o.tall?';transform:scaleY(1.8);line-height:2.1':'')+'">'+(esc(o.s)||'&nbsp;')+'</div>'}).join('')+'</div>';
+    return'<div style="text-align:'+({l:'left',c:'center',r:'right'})[o.a]+';font-weight:'+(o.b?700:400)+(o.big?';font-size:2em;line-height:1.1':o.tall?';transform:scaleY(1.8);line-height:2.1':'')+(o.inv?';background:#000;color:#fff;white-space:pre':'')+'">'+(esc(o.s)||'&nbsp;')+'</div>'}).join('')+'</div>';
 }
 function browserPrint(s){const a=$('#printArea');a.innerHTML=receiptHTML(s);document.body.classList.add('printing');
   const st=$('#pageSize');st.textContent='@page{size:'+pr.paper+'mm auto;margin:0}';
@@ -3735,7 +3735,7 @@ async function pdfTicket(s){
       if(o.t==='logo'){if(L){const w=P.mm*.84,h=w*L.h/L.w;try{doc.addImage(LOGOBN,'PNG',(W-w)/2,y,w,h)}catch(e){}y+=h+1.5}continue}
       if(o.t==='qr'){const q=makeQR(o.txt);if(q){const n=q.getModuleCount(),size=P.mm*.6,c=size/n,x0=(W-size)/2;doc.setFillColor(0,0,0);for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(q.isDark(r,k))doc.rect(x0+k*c,y+r*c,c+.02,c+.02,'F');y+=size+2}continue}
       const sz=o.big?pt*2:o.tall?pt*1.4:pt;doc.setFont('courier',o.b?'bold':'normal');doc.setFontSize(sz);y+=o.big?lh*1.6:lh;
-      const x=o.a==='c'?W/2:o.a==='r'?W-M:M;doc.text(o.s,x,y,{align:o.a==='c'?'center':o.a==='r'?'right':'left'})}
+      const x=o.a==='c'?W/2:o.a==='r'?W-M:M;if(o.inv){doc.setFillColor(0,0,0);doc.rect(M,y-sz*.3528*.85,W-2*M,sz*.3528*1.15,'F');doc.setTextColor(255,255,255)}doc.text(o.s,x,y,{align:o.a==='c'?'center':o.a==='r'?'right':'left'});if(o.inv)doc.setTextColor(0,0,0)}
     return y+6};
   const h=draw(new jsPDF({unit:'mm',format:[W,800]})),doc=new jsPDF({unit:'mm',format:[W,Math.max(60,h)]});draw(doc);
   const name=s.pdfName||('ticket-'+(s.method?s.folio:'precuenta-'+String(s.tableName).replace(/[^\w]+/g,''))+'.pdf');
@@ -3813,15 +3813,17 @@ const onlinePrinters=()=>S.printers.filter(p=>p.on&&Date.now()-(+p.at||0)<5*6000
 const stationOnline=()=>!!pr.station||onlinePrinters().some(p=>p.id!==pr.devId);
 const preOf=t=>({at:Date.now(),tableName:t.name,client:t.client||'',waiterName:uname(t.waiter),items:t.items,subtotal:tabTotal(t)});
 function comandaOps(o){
-  const C=(PAPER[pr.paper]||PAPER[58]).cols,o2=[],T=(x,a,b,big,tall)=>o2.push({t:'text',s:x,a:a||'l',b:!!b,big:!!big,tall:!!tall}),sep=()=>T('='.repeat(C));
-  T(o.cancel?'CANCELAR':'COMANDA','c',1,1);T(AREAS[o.area].toUpperCase(),'c',1,1);
+  const C=(PAPER[pr.paper]||PAPER[58]).cols,o2=[],T=(x,a,b,big,tall,inv)=>o2.push({t:'text',s:x,a:a||'l',b:!!b,big:!!big,tall:!!tall,inv:!!inv}),bar=o.area==='barra';
+  const line=ch=>T(ch.repeat(C)),ctr=(x,w)=>{x=String(x);const p=Math.max(0,w-x.length);return' '.repeat(Math.floor(p/2))+x+' '.repeat(Math.ceil(p/2))};
+  if(bar){line('*');T(o.cancel?'CANCELAR':'BARRA','c',1,1);T('bebidas · cervezas · micheladas','c');line('*')}
+  else{T(ctr(o.cancel?'CANCELAR':'COCINA',16),'c',1,1,0,1);T('COMANDA DE COCINA','c',1)}
   if(o.cancel)T('*** NO PREPARAR ***','c',1,0,1);if(o.reprint)T('(REIMPRESION)','c',1);
   if(o.llevar)T('** PARA LLEVAR **','c',1,0,1);
   wrap(o.place,16).forEach(l=>T(l,'c',1,1));
-  T((o.round?'Ronda '+o.round+' · ':'')+hora(o.at)+' · '+(o.waiterName||''),'c');sep();
-  for(const i of o.items||[]){wrap(i.qty+' x '+i.name,C).forEach((l,k)=>T(k?'    '+l:l,'l',1,0,1));
-    if(i.note)String(i.note).split(/\s*·\s*/).filter(Boolean).forEach(n=>wrap('  > '+n,C).forEach(l=>T(l,'l',1)));T('')}
-  sep();T(fecha(o.at),'c');return o2;
+  T((o.round?'Ronda '+o.round+' · ':'')+hora(o.at)+' · '+(o.waiterName||''),'c');line(bar?'-':'=');
+  for(const i of o.items||[]){wrap((bar?'[ ] ':'')+i.qty+' x '+i.name,C).forEach((l,k)=>T(k?'    '+l:l,'l',1,0,1));
+    if(i.note)String(i.note).split(/\s*·\s*/).filter(Boolean).forEach(n=>wrap((bar?'    - ':'  > ')+n,C).forEach(l=>T(l,'l',1)));T('')}
+  line(bar?'-':'=');T(fecha(o.at),'c');if(bar)line('*');else T(ctr('FIN COCINA',C),'c',1,0,0,1);return o2;
 }
 async function printOps(ops,name){
   if(pr.method==='station'&&S.mode!=='local'&&!pr.station){queuePrint({ops,pdfName:name});return}
@@ -3870,7 +3872,8 @@ function rStation(){
     (pr.station?'<h4>Aquí se imprime</h4><div class="chk">'+[['cocina','Comandas de cocina'],['barra','Comandas de barra'],['tickets','Cuentas, tickets y cortes']].map(([k,l])=>'<label><input type="checkbox" data-act="stArea" data-id="'+k+'"'+(A[k]?' checked':'')+'>'+l+'</label>').join('')+'</div>'+
       '<p class="hint">Deja este dispositivo con el sistema abierto y la pantalla encendida (se mantiene encendida sola). '+(ST_err?'<b>Error: '+esc(ST_err)+'</b>':stationJobs().length?'Imprimiendo…':'Todo impreso.')+'</p>':'')+
     '<h4>Impresoras de caja encendidas</h4>'+(on.length?'<ul style="margin:0;padding-left:20px">'+on.map(p=>'<li>'+esc(p.name)+(p.id===pr.devId?' (este)':'')+' · '+[p.areas&&p.areas.cocina!==false?'cocina':'',p.areas&&p.areas.barra!==false?'barra':'',p.areas&&p.areas.tickets!==false?'cuentas':''].filter(Boolean).join(', ')+(p.err?' · <b>'+esc(p.err)+'</b>':'')+'</li>').join('')+'</ul>':'<p class="hint">'+(S.mode==='local'?'Modo de un solo dispositivo: activa "Sí" aquí mismo.':'Ninguna. Actívala en el celular o la computadora donde está conectada la impresora.')+'</p>')+
-    '<div class="row" style="justify-content:flex-start"><button class="btn" data-act="testCmd">'+svg('print')+' Imprimir comanda de prueba</button></div>';
+    '<div class="row" style="justify-content:flex-start"><button class="btn" data-act="testCmd">'+svg('print')+' Imprimir comandas de prueba</button></div>'+
+    '<h4>Así salen las comandas</h4><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start">'+[['cocina',[{qty:2,name:'Coctel Mediano',note:'sin cebolla · poco picante'},{qty:1,name:'Carne Asada',note:'Término: medio'}]],['barra',[{qty:2,name:'Michelada',note:'Sabor: Mango · Cerveza: Victoria'},{qty:1,name:'Caguama Corona'}]]].map(([a,it])=>'<div class="paper" style="flex:1 1 200px;max-height:none">'+receiptHTML({ops:comandaOps({place:'Mesa 4 · Juan',round:2,area:a,waiterName:'Mesero 1',at:Date.now(),items:it})})+'</div>').join('')+'</div>';
 }
 function rCaja(){
   const open=S.tabs.filter(t=>t.items.length).sort((a,b)=>(b.bill?1:0)-(a.bill?1:0)||(a.billAt||a.at)-(b.billAt||b.at)),bills=open.filter(t=>t.bill),ok=S.sales.filter(s=>!s.cancelled);
@@ -4277,7 +4280,7 @@ const ACT={
   stArea:k=>{pr.stAreas={cocina:true,barra:true,tickets:true,...(pr.stAreas||{})};pr.stAreas[k]=!pr.stAreas[k];savePr();heartbeat(true);render()},
   kmode:v=>{if(!isAdmin())return;S.info={...S.info,kmode:v};write('config/catalog',catDoc());logEv('personal','Cambió modo de cocina y barra',v==='monitor'?'Monitores':'Comandas impresas',true);render()},
   cobro:v=>{if(!isAdmin())return;S.info={...S.info,cobro:v};write('config/catalog',catDoc());logEv('personal','Cambió quién cobra',v==='todos'?'Meseros y caja':'Solo caja',true);render()},
-  testCmd:()=>{const o={place:'Mesa 1 · Prueba',round:1,area:'cocina',waiterName:uname(S.me),at:Date.now(),items:[{qty:2,name:'Coctel Mediano',note:'sin cebolla · poco picante'},{qty:1,name:'Carne Asada',note:'Término: medio'}]};printOps(comandaOps(o),'comanda-prueba.pdf')},
+  testCmd:()=>{const at=Date.now(),w=uname(S.me);printOps([...comandaOps({place:'Mesa 1 · Prueba',round:1,area:'cocina',waiterName:w,at,items:[{qty:2,name:'Coctel Mediano',note:'sin cebolla · poco picante'},{qty:1,name:'Carne Asada',note:'Término: medio'}]}),...comandaOps({place:'Mesa 1 · Prueba',round:1,area:'barra',waiterName:w,at,items:[{qty:2,name:'Michelada',note:'Sabor: Mango · Cerveza: Victoria · chamoy'},{qty:1,name:'Caguama Corona'}]})],'comandas-prueba.pdf')},
   inc:k=>{const t=clone(curTab()),i=t.items[k],p=S.catalog.find(x=>x.id===i.pid);if(p&&p.track&&t.items.filter(x=>x.pid===p.id).reduce((a,x)=>a+x.qty,0)>=(S.stock[p.id]||0)){toast('No hay más '+p.name);return}i.qty++;S.flash=i.lid;saveTab(t)},
   dec:k=>{const t=clone(curTab()),i=t.items[k];if(!i)return;
     if(i.qty>(i.sent||0)){reasonBox('¿Quitar '+i.name+'?','Todavía no se envía a '+AREAS[i.area||'cocina'].toLowerCase()+'. Escribe por qué se quita: queda registrado con tu usuario.',why=>{const c=clone(curTab()),j=c.items.find(x=>x.lid===i.lid);if(!j)return;j.qty--;if(j.qty<=0)c.items.splice(c.items.indexOf(j),1);saveTab(c);logEv('pedidos','Quitó producto (sin enviar)','1× '+i.name+' de '+placeOf(c)+' · Motivo: '+why,true)});return}
