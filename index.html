@@ -3627,7 +3627,7 @@ function ticketLines(s){
   for(const i of s.items)T.push(i.qty+' x '+i.name+'  '+(i.cort?'CORTESIA':fmt(i.qty*i.price)));
   T.push('--------------------------------','Subtotal: '+fmt(s.subtotal));
   if(!pre){T.push('Propina'+(s.tipPct?' ('+s.tipPct+'%)':'')+': '+fmt(s.tip),'TOTAL: '+fmt(s.total),'Pago: '+METHODS[s.method]);if(s.method==='efectivo')T.push('Recibido: '+fmt(s.received),'Cambio: '+fmt(s.change))}
-  else T.push('Propina sugerida 10%: '+fmt(s.subtotal*.1),'Propina sugerida 15%: '+fmt(s.subtotal*.15));
+  else T.push('Propina sugerida 10%: '+fmt(r2(s.subtotal*.1)),'Total con propina: '+fmt(r2(s.subtotal*1.1)));
   if(s.cancelled)T.push('','*** TICKET CANCELADO ***');
   T.push('',S.info.foot);return T;
 }
@@ -3646,7 +3646,7 @@ function drawPdf(doc,s,qr){
   const row=(a,b,bold)=>{doc.setFont('helvetica',bold?'bold':'normal');doc.setFontSize(bold?11:8.5);doc.text(a,M,y);doc.text(b,R,y,{align:'right'});y+=bold?6:4.5};
   row('Subtotal',fmt(s.subtotal));
   if(s.method){row('Propina'+(s.tipPct?' ('+s.tipPct+'%)':''),fmt(s.tip));row('TOTAL',fmt(s.total),1);row('Pago',METHODS[s.method]);if(s.method==='efectivo'){row('Recibido',fmt(s.received));row('Cambio',fmt(s.change))}}
-  else{row('TOTAL A PAGAR',fmt(s.subtotal),1);row('Propina sugerida 10%',fmt(s.subtotal*.1));row('Propina sugerida 15%',fmt(s.subtotal*.15))}
+  else{row('TOTAL A PAGAR',fmt(s.subtotal),1);row('Propina sugerida 10%',fmt(r2(s.subtotal*.1)));row('Total con propina',fmt(r2(s.subtotal*1.1)))}
   if(s.cancelled){doc.setFont('helvetica','bold');doc.text('*** TICKET CANCELADO ***',W/2,y,{align:'center'});y+=5}
   if(qr){y+=2;const n=qr.getModuleCount(),size=Math.min(46,n*1.1),c=size/n,x0=(W-size)/2;doc.setFillColor(0,0,0);
     for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(qr.isDark(r,k))doc.rect(x0+k*c,y+r*c,c,c,'F');y+=size+4;
@@ -3689,7 +3689,7 @@ function receiptOps(s){
   for(const i of s.items){const amt=i.cort?'CORTESIA':fmt(i.qty*i.price),ls_=wrap(i.qty+' x '+i.name,C-amt.length-1);ls_.forEach((l,k)=>T(k?'   '+l:pad(l,amt,C)));if(i.note)wrap('  * '+i.note,C).forEach(l=>T(l))}
   sep();T(pad('Subtotal',fmt(s.subtotal),C));
   if(!pre){T(pad('Propina'+(s.tipPct?' ('+s.tipPct+'%)':''),fmt(s.tip),C));T(pad('TOTAL',fmt(s.total),H),'l',1,1);T(pad('Pago',METHODS[s.method],C));if(s.method==='efectivo'){T(pad('Recibido',fmt(s.received),C));T(pad('Cambio',fmt(s.change),C))}}
-  else{T(pad('TOTAL',fmt(s.subtotal),H),'l',1,1);T(pad('Propina sugerida 10%',fmt(s.subtotal*.1),C));T(pad('Propina sugerida 15%',fmt(s.subtotal*.15),C))}
+  else{T(pad('TOTAL',fmt(s.subtotal),H),'l',1,1);T('');T('Sugerido (propina voluntaria):');T(pad('  Propina 10%',fmt(r2(s.subtotal*.1)),C));T(pad('  Total con propina',fmt(r2(s.subtotal*1.1)),C))}
   if(s.cancelled){T('');T('*** TICKET CANCELADO ***','c',1)}
   T('');if(pr.qr&&!pre){o.push({t:'qr',txt:ticketLines(s).join('\n')});T('Escanea para guardar tu ticket','c')}
   T(S.info.foot,'c',1);return o;
